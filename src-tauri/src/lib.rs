@@ -15,18 +15,44 @@ fn get_launch_dir(state: State<'_, LaunchDir>) -> Option<String> {
 }
 
 fn parse_launch_dir() -> Option<String> {
-    for arg in std::env::args().skip(1) {
-        if arg.starts_with('-') {
+    let mut args = std::env::args().skip(1);
+    let mut positional: Option<String> = None;
+
+    while let Some(arg) = args.next() {
+        // Accept Windows-style `-path`, POSIX `--path`, and short `-p`,
+        // each as either `--path <DIR>` or `--path=<DIR>`.
+        let value = if arg == "-path" || arg == "--path" || arg == "-p" {
+            args.next()
+        } else if let Some(v) = arg.strip_prefix("--path=") {
+            Some(v.to_string())
+        } else if let Some(v) = arg.strip_prefix("-path=") {
+            Some(v.to_string())
+        } else if arg.starts_with('-') {
             continue;
-        }
-        let Ok(canon) = std::fs::canonicalize(&arg) else { continue };
-        if !canon.is_dir() {
+        } else {
+            if positional.is_none() {
+                positional = Some(arg);
+            }
             continue;
+        };
+
+        if let Some(v) = value {
+            if let Some(canon) = canonicalize_dir(&v) {
+                return Some(canon);
+            }
         }
-        let s = canon.to_string_lossy();
-        return Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string());
     }
-    None
+
+    positional.and_then(|p| canonicalize_dir(&p))
+}
+
+fn canonicalize_dir(path: &str) -> Option<String> {
+    let canon = std::fs::canonicalize(path).ok()?;
+    if !canon.is_dir() {
+        return None;
+    }
+    let s = canon.to_string_lossy();
+    Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
 }
 
 #[tauri::command]
